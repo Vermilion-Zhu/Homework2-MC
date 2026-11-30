@@ -28,3 +28,4 @@ scripts/skill_eval.py
 scripts/summarize_experiments.py
 scripts/train_resolutions.py
 scripts/train_skills.py
+*.whl
