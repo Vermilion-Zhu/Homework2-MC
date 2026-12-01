@@ -1,0 +1,293 @@
+# 成员 B：PPO / DAPG 实现与实验记录
+
+> 2026-12-01，分支 `feature/ppo-dapg`
+> 记录阶段一（PPO 实现 + 离线自测 + 时间校准），供报告、PPT 和后续实验使用。
+> 相关文件：`Homework2-Minecraft.md`、`docs/teamwork.png`、`WSL_SETUP.md`、`mc_rl/ppo.py`。
+
+## 0. 结论速览
+
+- `mc_rl/ppo.py` 的两个 TODO 已实现：`compute_gae`、`ppo_loss`。
+- 离线测试全部通过：`tests.test_mc_rl.PPOMathTest` 3/3；`tests.test_mc_rl` 33 项 OK，4 项因 A/C 的 TODO 跳过。
+- mock PPO、mock DAPG（含 BC 损失）和 4 环境真实短跑均正常，checkpoint / metrics / dashboard 都能生成。
+- 4 环境真实校准：约 **77–101 ticks/s**，约 **14.4 ticks/决策步**；按 100k 决策步估算纯 PPO / DAPG 约 **4–6 小时**（4 环境），5 环境约 **3.5–5 小时**。
+- DAPG 主实验仍在等 A 的 `runs/dagger/bc.pt` 和 `expert.py` 生存策略；纯 PPO 对照可以立即开跑。
+
+## 1. 实现
+
+### 1.1 GAE（`mc_rl/ppo.py: compute_gae`）
+
+对每个环境的一段轨迹倒序递推：
+
+```
+delta_t = r_t + gamma * V(s_{t+1}) * (1 - done_t) - V(s_t)
+A_t     = delta_t + gamma * lambda * (1 - done_t) * A_{t+1}
+returns = A + V
+```
+
+- `dones[t] = 1` 表示第 t 步后这一局结束；截断时 `train_ppo` 已经把 `gamma * V(final_obs)` 加进奖励，这里按终止处理。
+- 轨迹最后一步用 `last_value`（轨迹之后观测的价值）自举。
+- 用 `numpy` 实现，返回 `float32` 的 `(advantages, returns)`。
+- 对应测试：`test_gae_matches_hand_computation`，手算结果 `[0.59, -0.5, 2.4]`，已通过。
+
+### 1.2 PPO 损失（`mc_rl/ppo.py: ppo_loss`）
+
+```python
+logp_new = log_softmax(logits).gather(action)
+ratio    = exp(logp_new - logp_old)
+pg_loss  = -mean(min(ratio * A, clip(ratio, 1-clip, 1+clip) * A))
+vf_loss  = MSE(value, return)
+entropy  = -sum(softmax(logits) * log_softmax(logits), 只对合法动作)
+loss     = pg_loss + vf_coef * vf_loss - ent_coef * entropy
+```
+
+实现细节：
+
+- **合法动作掩码**：`mask` 转 bool；熵只对合法动作求和（非法动作的 logits 已被压到很大的负数）。
+- **优势标准化**：批量大于 1 时 `(A - mean(A)) / (std(A) + 1e-8)`；单样本时不除 std，避免 NaN/Inf。
+- **可选 BC 交叉熵**：`labels >= 0` 的样本参与 `cross_entropy`，`loss += bc_coef * bc_loss`；同时记录 `bc_acc`。`labels == -1` 表示该样本没有专家标签。
+- **统计量**：`pg_loss / vf_loss / entropy / approx_kl / clip_frac`，有 BC 时再加 `bc_loss / bc_acc`。
+- `ppo_update` 用 `approx_kl > 1.5 * target_kl` 提前结束本轮更新；这里提供的 `approx_kl` 就是它读取的字段。
+
+### 1.3 DAPG 的衔接
+
+- `train_ppo` 的 `bc_coef > 0` 时，`_vec(args, expert=True)` 让子进程里的专家给出动作标签；`ppo_loss` 的 BC 项就是 DAPG 的持续模仿损失。
+- `--bc-decay 0.98` 每个更新衰减一次，后期让任务奖励接管。
+- `--init runs/dagger/bc.pt` 载入 A 的 BC/DAgger 权重；`critic_warmup=3` 的前几次更新只训练价值头，避免随机价值头把策略带偏。
+- DAPG 的在线标签质量依赖 A 的 `Expert.survival_strategy`（TODO 5），不仅是 `bc.pt`。
+
+## 2. 自测结果
+
+### 2.1 单元测试
+
+| 命令 | 结果 |
+| --- | --- |
+| `python -m unittest tests.test_mc_rl.PPOMathTest -v` | 3 tests OK，28.8 s |
+| `python -m unittest tests.test_mc_rl -v` | 33 tests OK，4 skipped，49.2 s |
+
+4 个跳过项及原因：
+
+- `test_bc_then_ppo_smoke`：等 A 的 `bc_step`（`mc_rl/imitation.py`）。
+- `test_policy_agent_matches_eval_interface`：等 C 的 `DaytimeScript`（`mc_rl/agents.py`）。
+- `test_expert_survives_mock_day`：等 A 的 `Expert.survival_strategy`。
+- `test_my_task_is_a_valid_score_table`：自创任务可选，不要求实现。
+
+### 2.2 Mock PPO 冒烟
+
+```bash
+python scripts/mcrl.py ppo --env mock --run runs/mock_ppo_smoke \
+    --num-envs 4 --total-ticks 50000 --device cpu
+```
+
+结果：4 次更新，4096 决策步，56944 ticks；`last.pt`、`metrics.jsonl`、`dashboard.html`、回放 npz 均生成。关键指标范围：
+
+- `entropy` 2.79–2.85；`approx_kl` −0.0003–0.0048；`clip_frac` 0.0017–0.0278。
+- `pg_loss` −0.0077–−0.0032；`vf_loss` 0.62–1.90；无 NaN/Inf。
+- mock 的 `fps_ticks` 约 8500–9000，只说明代码路径通，**不代表真实 Minecraft 吞吐**。
+
+### 2.3 Mock DAPG（含 BC 损失）冒烟
+
+```bash
+python scripts/mcrl.py ppo --env mock --run runs/mock_dapg_smoke \
+    --num-envs 2 --total-ticks 20000 --rollout-steps 32 --bc-coef 0.5 --device cpu
+```
+
+结果：32 次更新，2048 决策步，20176 ticks；`bc_coef` 从 0.5 衰减到 0.189；`bc_acc` 约 0.27–0.45，`bc_loss` 正常出现；`last.pt` 和 dashboard 生成。说明 `ppo_loss` 的 BC 分支和 `ppo_update` 的训练路径都正常。
+
+### 2.4 真实环境短跑校准
+
+```bash
+xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
+    --num-envs 4 --total-steps 512 --total-ticks 1000000 --max-episodes 1000 \
+    --rollout-steps 64 --replay-every 0 --device cpu --torch-threads 2
+```
+
+结果（2 次更新，512 决策步）：
+
+| 指标 | 数值 |
+| --- | --- |
+| 总 ticks | 7395 |
+| 总耗时（循环内） | 96.3 s |
+| `fps_ticks` | 101.0（update 1）/ 76.8（update 2） |
+| ticks / 决策步 | 7395 / 512 ≈ 14.4 |
+| 完成局数 | 3（explore） |
+| 产物 | `last.pt`、`metrics.jsonl`、`dashboard.html` |
+
+说明：这是 stage 0（explore/wood）的短任务，重置较频繁；后续长任务（survive_day 24k ticks）会降低重置开销，但不同宏动作的 ticks/决策会变化。最终训练前建议用最终任务混合再跑一次 512 步校准。
+
+### 2.5 一个已知的发布包自检失败
+
+`tests.test_infrastructure.InfrastructureTest.test_repository_contains_exactly_five_assignment_todos` 会失败：
+
+```
+'mc_rl/ppo.py': 0  !=  'mc_rl/ppo.py': 2
+```
+
+这是发布包用来检查“初始仓库有 5 个 TODO”的自检；实现 TODO 后计数必然变化，**不是 PPO 实现错误**。最终提交不包含 `tests/`，不影响助教评测。团队可以二选一：把该测试的期望计数更新为当前值，或接受这条发布自检失败并在提交说明里注明。
+
+## 3. 训练时间估算
+
+### 3.1 机器约束
+
+- 22 核 CPU / 15 GB RAM / 无 GPU。
+- 每个 Minecraft worker 约 2.3 GB；训练建议 `--num-envs 4`（稳）或 `5`（接近上限），评测 `--workers 5`。
+- 不要同时跑训练和评测；资源缓存已把每个实例的资源复制降到约 8 秒（见 `WSL_SETUP.md`）。
+
+### 3.2 估算
+
+以实测 4 环境 76.8–101 ticks/s、14.4 ticks/决策步为基准：
+
+| 预算 | 总 ticks（估算） | 4 环境耗时 | 5 环境耗时（线性外推） |
+| --- | --- | --- | --- |
+| 100k 决策步 | ≈ 1.44M | **4.0–5.2 h**，加 DAPG/专家开销约 **4.5–6 h** | **3.5–5 h** |
+| 100k ticks（分工图写法） | 100k | 约 0.3–0.4 h | 约 0.25–0.3 h |
+
+注意：
+
+- 训练循环同时受 `total_steps=100000`、`total_ticks=2,000,000`（默认）和 `max_episodes=100` 限制，谁先到谁停；实际耗时以 `metrics.jsonl` 的 `decision_steps` / `ticks` 为准。
+- 上面第二行说明：如果按分工图的 `--total-ticks 100000` 跑，只有约 12.5k 决策步，时间很短但训练量大概率不够；建议按作业文档的 `--total-steps 100000`，等和 A 对齐后再最终确认。
+- DAPG 的 cnn + 在线专家 + BC 损失会比纯 PPO 略慢，估算已留 10–20% 余量。
+- 这是 stage 0 短任务的吞吐；长任务通常更接近 Minecraft 的 20 ticks/s/实例上限，估算属于保守范围。
+- 训练前用最终配置跑一次 512 步校准，读 `fps_ticks` 再修正；估算表会更新到本文件。
+
+### 3.3 评测时间
+
+- CLI 10 种子、`--workers 5`：10 局分两批，每局最长约 20 分钟（24k ticks @ 20 tps），约 **20–40 分钟**；早死会更短。
+- 官方 `evaluate(agent)` 串行 10 局：文档估计 **70–200 分钟**，建议夜间跑，留 2–3 小时。
+
+## 4. 实验矩阵与命令
+
+| 实验 | 初始化 | bc_coef | arch | 作用 |
+| --- | --- | --- | --- | --- |
+| DAPG 主实验 | `runs/dagger/bc.pt` | 0.5，decay 0.98 | cnn（跟随 checkpoint） | 主策略 |
+| 纯 PPO 对照 | 无 | 0 | cnn | 与 DAPG 同架构，公平消融 |
+| 可选：DAPG 无 BC 损失 | `runs/dagger/bc.pt` | 0 | cnn | 分离“初始化”和“在线 BC” |
+| 可选：纯向量 PPO | 无 | 0 | mlp | 作业路线 2 官方配方 |
+| BC-only | A 提供 | — | — | 直接用于对比 |
+
+### 4.1 纯 PPO 对照（可立刻开跑）
+
+```bash
+xvfb-run -a python scripts/mcrl.py ppo --run runs/ppo_pure --arch cnn \
+    --num-envs 5 --total-steps 100000 --max-episodes 100 --device cpu --torch-threads 2
+```
+
+内存紧张就降到 `--num-envs 4`。作业文档的 mlp 版本（时间允许再补）：
+
+```bash
+xvfb-run -a python scripts/mcrl.py ppo --run runs/ppo_mlp --arch mlp \
+    --num-envs 5 --total-steps 100000 --max-episodes 100 --device cpu --torch-threads 2
+```
+
+### 4.2 DAPG 主实验（等 A 的 bc.pt）
+
+```bash
+xvfb-run -a python scripts/mcrl.py ppo --run runs/dapg \
+    --init runs/dagger/bc.pt --num-envs 5 --total-steps 100000 --max-episodes 100 \
+    --bc-coef 0.5 --bc-decay 0.98 --lr 1e-4 --device cpu --torch-threads 2
+```
+
+可选消融（同初始化、不加在线 BC）：
+
+```bash
+xvfb-run -a python scripts/mcrl.py ppo --run runs/dapg_no_bc \
+    --init runs/dagger/bc.pt --num-envs 5 --total-steps 100000 --max-episodes 100 \
+    --bc-coef 0 --lr 1e-4 --device cpu --torch-threads 2
+```
+
+### 4.3 评测
+
+```bash
+# DAPG 主策略
+xvfb-run -a python scripts/mcrl.py eval \
+    --agent policy --checkpoint runs/dapg/best.pt \
+    --workers 5 --record --out runs/eval/dapg.json
+
+# 纯 PPO 对照
+xvfb-run -a python scripts/mcrl.py eval \
+    --agent policy --checkpoint runs/ppo_pure/best.pt \
+    --workers 5 --record --out runs/eval/ppo_pure.json
+```
+
+正式入口（`submission.py` 完成后）：
+
+```bash
+xvfb-run -a python -c "
+from submission import agent
+from survive_day.eval import evaluate, write_report
+report = evaluate(agent)
+write_report(report, 'results/policy.json')
+"
+```
+
+### 4.4 checkpoint 注意
+
+- `best.pt` 只有在 `survive_day` 至少打满 3 局后才会保存；如果训练没解锁到该阶段，用 `last.pt`，或加 `--start-stage 3` 重跑。
+- 训练后先检查 `runs/dapg/best.pt` 是否存在；不存在时不要直接拿空路径去评测。
+
+## 5. 超参数表（报告可直接用）
+
+| 参数 | 纯 PPO 对照 | DAPG 主实验 |
+| --- | --- | --- |
+| 初始化 | 无 | `runs/dagger/bc.pt` |
+| 网络 | cnn（另可选 mlp） | cnn（跟随 checkpoint） |
+| `num_envs` | 5（内存紧张 4） | 5（内存紧张 4） |
+| `rollout_steps` | 256 | 256 |
+| `epochs` / `minibatch` | 4 / 256 | 4 / 256 |
+| `gamma` / `lam` | 0.99 / 0.95 | 0.99 / 0.95 |
+| `clip` | 0.2 | 0.2 |
+| `lr` | 3e-4 | 1e-4 |
+| `ent_coef` / `vf_coef` | 0.01 / 0.5 | 0.01 / 0.5 |
+| `max_grad_norm` | 0.5 | 0.5 |
+| `bc_coef` / `bc_decay` | 0 / — | 0.5 / 0.98 |
+| `bc_min` | 0 | 0 |
+| `critic_warmup` | — | 3 |
+| `total_steps` | 100000 | 100000 |
+| `max_episodes` | 100 | 100 |
+| `action_repeat` | 8 | 8 |
+| 训练种子 | 1000–1999 | 1000–1999 |
+| 评测种子 | 11,23,47,83,149,211,307,401,503,607 | 同左 |
+| `pov_size` | 64（cnn） | 64 |
+| 设备 | cpu | cpu |
+
+训练种子与评测种子由代码强制不相交；不要用评测种子训练。
+
+## 6. 依赖与协作
+
+- **A**：`runs/dagger/bc.pt`（预计 12-02 或 12-03）和 `Expert.survival_strategy`。拿到后先验证：
+  ```bash
+  python - <<'PY'
+  from mc_rl.models import load_checkpoint
+  model, extra = load_checkpoint("runs/dagger/bc.pt", "cpu", upgrade=True)
+  print(model.arch, model.pov_size, extra.get("update"), extra.get("ticks"))
+  PY
+  ```
+- **C**：三基线 `runs/eval/{noop,daytime,random_macro}.json` 和 dashboard；B 提供 `runs/eval/dapg.json`、`runs/eval/ppo_pure.json`、`runs/*/metrics.jsonl`、replay HTML。
+- **组长**：汇总最终 zip；B 提供 `submission.py`、`weights/best.pt`、`code/mc_rl/ppo.py`、results 和 replay。
+- `runs/`、`weights/` 都在 `.gitignore` 里，检查点和权重通过共享盘/网盘交接，不要提交到 git。
+
+## 7. 风险与待办
+
+1. **A 的 bc.pt / expert 延迟**：DAPG 阻塞；先跑纯 PPO 对照，期间完成 `submission.py` 骨架和评测脚本。
+2. **`--total-ticks` vs `--total-steps`**：分工图写 100k ticks，文档写 100k steps；建议按文档，等和 A 对齐后更新本文件。
+3. **内存**：5 个环境约 11.5 GB + Python/torch，已接近 15 GB；先 4 个跑稳，再尝试 5 个；不要同时训练 + 评测。
+4. **`best.pt` 可能不存在**：见 4.4。
+5. **发布包 TODO 计数测试**：见 2.5。
+6. **评测耗时长**：10 种子串行 70–200 分钟，提前排期。
+7. **DAPG 标签质量**：依赖 A 的生存策略；如果 A 的策略不完整，在线 BC 的收益会变差，需要在报告中说明。
+
+## 8. 报告 / PPT 可用的要点
+
+- GAE 的推导：TD 误差、逆向累积、`dones` 截断和 `last_value` 自举。
+- PPO 目标：概率比、裁剪、价值 MSE、合法动作熵、优势标准化和单样本保护。
+- DAPG：BC 初始化 + 在线 BC 损失 + 衰减 + critic warmup；为什么不是单纯 BC 或单纯 PPO。
+- 消融设计：DAPG vs 纯 PPO vs BC-only；可选 DAPG w/o BC loss。
+- 时间预算：4–6 h/次训练，10 种子评测 20–40 min（CLI）/70–200 min（官方）。
+- 失败分析维度：饥饿、摔落、夜间怪物、洞穴、溺水（由 C 汇总）。
+
+## 9. 下一步
+
+- [x] 2026-12-01：实现 `compute_gae` / `ppo_loss`；单元测试、mock PPO、mock DAPG、真实短跑校准完成。
+- [ ] 2026-12-02：启动纯 PPO 对照（`runs/ppo_pure`），同时写 `submission.py` 骨架并做接口自检。
+- [ ] 拿到 A 的 `bc.pt` 后：验证 checkpoint → 启动 DAPG 主实验 → 视时间补消融。
+- [ ] 训练完成后：CLI 10 种子评测（DAPG + 纯 PPO）→ 官方 `evaluate(agent)` → 打包。
+- [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。
