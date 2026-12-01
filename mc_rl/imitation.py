@@ -236,10 +236,13 @@ def train_bc(data, model=None, arch="cnn", epochs=20, batch_size=256, lr=3e-4, d
 
 def bc_step(model, optimizer, obs, labels, class_w, max_grad_norm=1.0):
     """行为克隆的一步：带类别权重的交叉熵（logits 已按动作掩码处理），梯度裁剪，返回损失值。"""
-    raise NotImplementedError(
-        "TODO(学生)：logits = model(obs)[0]；带 class_w 的交叉熵；反传、裁剪梯度、更新；"
-        "返回 float 损失"
-    )
+    optimizer.zero_grad()
+    logits, _ = model(obs)
+    loss = F.cross_entropy(logits, labels, weight=class_w)
+    loss.backward()
+    torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
+    optimizer.step()
+    return float(loss.detach())
 
 
 @torch.no_grad()
