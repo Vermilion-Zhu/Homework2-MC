@@ -219,10 +219,34 @@ write_report(report, 'results/policy.json')
 "
 ```
 
-### 4.4 checkpoint 注意
+### 4.4 checkpoint 行为（纯 PPO 也会保存）
 
-- `best.pt` 只有在 `survive_day` 至少打满 3 局后才会保存；如果训练没解锁到该阶段，用 `last.pt`，或加 `--start-stage 3` 重跑。
-- 训练后先检查 `runs/dapg/best.pt` 是否存在；不存在时不要直接拿空路径去评测。
+- **`last.pt` 一定会保存**：`train_ppo` 在每次更新号是 `save_every`（默认 10）的倍数时写一次 `runs/<run>/last.pt`，训练正常结束时再写一次。
+- 4 环境 × `rollout_steps=256` 时，一次更新约 1024 个决策步；按实测吞吐，`last.pt` 大约每 25–30 分钟保存一次。即使半夜崩了，最多丢约 10 次更新。
+- **`best.pt` 是条件保存**：只有 `selection_score(...)` 非空且超过历史最佳时才写。对 `survive_day` 的要求是至少打满 3 局，所以课程还没解锁到该阶段时 `best.pt` 可能不存在。
+- 纯 PPO 对照如果只生成了 `last.pt`，直接用 `last.pt` 做消融评测即可；如果一定要 `best.pt`，可以加 `--start-stage 3`（或 `--staged 0`）重跑，但这会改变训练分布，需要在报告里说明。
+- 训练同时会生成 `config.json`、`metrics.jsonl`、`episodes.jsonl`、`log.txt`、`dashboard.html`；`replay_every=20` 时每 20 次更新给 0 号环境保存一局回放。
+- 训练后先检查 `runs/dapg/best.pt` / `runs/ppo_pure/best.pt` 是否存在；不存在时不要直接拿空路径去评测。
+
+### 4.5 夜间启动脚本
+
+新增 `scripts/run_ppo_overnight.sh`，默认启动纯 PPO 对照（4 环境、cnn、100k 决策步），可用环境变量覆盖：
+
+```bash
+# 睡前启动（返回 PID，终端关掉也不影响）
+bash scripts/run_ppo_overnight.sh
+
+# 想用 5 环境（内存紧张慎用）
+NUM_ENVS=5 bash scripts/run_ppo_overnight.sh
+
+# 只打印将执行的命令
+DRY_RUN=1 bash scripts/run_ppo_overnight.sh
+
+# 第二天查看状态、日志、last.pt/best.pt
+bash scripts/run_ppo_overnight.sh status
+```
+
+注意：脚本只负责后台运行；锁屏可以，但 **Windows 不能进入睡眠/休眠**，否则 WSL 会暂停、训练停止。请在电源设置里把“接通电源时睡眠”设为“从不”，并保持电源适配器连接。
 
 ## 5. 超参数表（报告可直接用）
 
