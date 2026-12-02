@@ -59,6 +59,8 @@ class Expert:
         self.ground_search = 0
         self.craft_tries = 0
         self.last_tools = 0
+        self.hunt_stuck = 0
+        self.hunt_wander = 0
 
     # ------------------------------------------------------------ 基础动作
     def _turn_towards(self, state, yaw_target):
@@ -123,8 +125,12 @@ class Expert:
         """在水里或掉到出生点以下太深：朝出生点方向边跳边走（跳可以游泳、爬坡）。"""
         if mem is None or mem.spawn is None:
             return "forward_jump"
+        if state["air"] < 275:
+            return "forward_jump"
         dx, dz = mem.spawn[0] - state["x"], mem.spawn[2] - state["z"]
         turn = self._turn_towards(state, math.degrees(math.atan2(-dx, dz)))
+        if state["air"] < 290 and (mem.decisions % 4 != 0):
+            return "forward_jump"
         if turn and math.hypot(dx, dz) > 2:
             return turn
         if abs(state["pitch"]) > 20:
@@ -256,9 +262,20 @@ class Expert:
         ray = (priv or {}).get("ray")
         if ray and ray["hit"] == "entity" and ray["type"] in ANIMALS and ray["distance"] <= 3.2:
             return "attack"
+        if self.hunt_wander > 0:
+            self.hunt_wander -= 1
+            return self.wander(state, priv)
         targets = drops or animals
         if not targets:
             return self.wander(state, priv)
+        if state["stuck"] >= 2:
+            self.hunt_stuck += 1
+        else:
+            self.hunt_stuck = 0
+        if self.hunt_stuck >= 8:
+            self.hunt_stuck = 0
+            self.hunt_wander = 12
+            return "turn_right_big" if self.turn_dir > 0 else "turn_left_big"
         target = min(targets, key=lambda e: math.hypot(e["dx"], e["dz"]))
         yaw, pitch, horiz = target_angles(target["dx"], target["dy"] + 0.6, target["dz"])
         turn = self._turn_towards(state, yaw)
@@ -268,6 +285,7 @@ class Expert:
             if abs(state["pitch"]) > 30:
                 return "look_level"
             if self._hazard_ahead(state, priv) and horiz > 3:
+                self.hunt_wander = 8
                 return "turn_right_big" if self.turn_dir > 0 else "turn_left_big"
             return self._go(state, priv)
         look = self._pitch_towards(state, pitch, tolerance=15)
