@@ -134,6 +134,29 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 - checkpoint：`last.pt` 在 update 10 和结束时保存；**没有 `best.pt`**，因为 `selection_score` 要求 `survive_day` 至少打满 3 局，当前为 0。
 - 结论：这是一次 stage-0/1 的训练，不能当作最终 `survive_day` 的纯 PPO 对照；需要和 A 对齐预算后重跑（例如 `--max-episodes 1000` 让 `total_steps` 生效，或固定 `--tasks survive_day`）。
 
+### 2.7 A 交付与集成验证（2026-12-02）
+
+- A 的代码分支 `feature/expert-imitation`（最新提交 `2ad7f47`）已合并进 `feature/ppo-dapg`，无冲突；`expert.py` / `imitation.py` 的 TODO 已清零。
+- 权重放到 `runs/bc_v2/bc.pt`，SHA256 `a553b8e7a0873f9579e0ab20ee590651505880b4f8097bad112f36bad763fe5c`；配置为 CNN、`vec_dim=67`、`num_actions=33`、`pov_size=64`。
+- A 的 v2 4 种子结果：中位存活 **23,907**，**3/4 活过一天**，唯一失败 seed 23 为 `drown`；v1 对照中位 16,687.5、1/4、2 次 `night_monster`。老师示范 v1/v2/v3 共 6000 + 8800 + 6000 步，v3 老师能活到 23,923 刻。
+- 合并后离线测试：`tests.test_mc_rl` 33 项 OK，2 项跳过（C 的 `DaytimeScript`、可选自创任务）；`test_bc_then_ppo_smoke` 和 `test_expert_survives_mock_day` 均通过。
+- mock DAPG（`--init runs/bc_v2/bc.pt --bc-coef 0.5`）：32 次更新，`bc_acc` 约 0.2–0.5，无崩溃。
+- 真实短 DAPG（4 env、1024 决策步、`nightfall,survive_day`）：4 次更新、19,584 ticks、fps 85–96、`bc_acc 0.14`、`bc_loss 3.36`、生成 `last.pt`；0 局结束（长任务正常），无崩溃。
+- 注意：带 `--init` 时前 3 次更新是 `critic_warmup`（只训价值头），第 4 次才进入 PPO+BC；短跑里的 `bc_acc` 只用于确认链路，不代表最终质量。
+
+### 2.8 训练口径：聚焦 vs 全课程
+
+| | 全课程（默认 staged） | 聚焦 `nightfall,survive_day`（`--staged 0`） |
+| --- | --- | --- |
+| 采样 | 从 stage 0 开始，按成功率逐阶段解锁；前沿阶段加权 | 只采夜晚庇护和生存一天，按任务权重/成功率自适应 |
+| 预算分配 | 早期 explore/wood/craft 占掉大量步数；survive_day 只在解锁后才有样本 | 100k 决策步几乎全部用于目标任务 |
+| 适合 | 方法上更完整，保留/复习全部里程碑技能；适合报告“技能链” | 直接优化最终评测指标，BC v2 已有技能时可做生存微调 |
+| 风险 | 100 局就停在 stage 1（已实测）；100k 步也可能被早期阶段吃掉，目标任务样本少 | 可能遗忘早期技能；需要 BC 锚定/评测里程碑确认 |
+| 预算建议 | `--max-episodes 1000` 让 `--total-steps 100000` 生效 | `--max-episodes 1000` 作为保险，实际由 `--total-steps` 先到 |
+
+- 分工图里的 `--total-ticks 100000` 是游戏刻，约等于 7k 决策步、几局；建议统一用作业文档的 `--total-steps 100000`（决策步）。
+- 当前建议：DAPG 主实验用聚焦口径（BC v2 已有技能，目标是生存）；纯 PPO 对照用同一任务/预算从零跑；全课程可作为第二个 DAPG 运行或报告里的失败案例。最终以和 A 对齐为准。
+
 ## 3. 训练时间估算
 
 ### 3.1 机器约束
@@ -326,7 +349,8 @@ bash scripts/run_ppo_overnight.sh status
 
 - [x] 2026-12-01：实现 `compute_gae` / `ppo_loss`；单元测试、mock PPO、mock DAPG、真实短跑校准完成。
 - [x] 2026-12-01 夜间：纯 PPO 对照已启动并跑完，但 `--max-episodes 100` 在约 32 分钟、100 局时结束；只到 stage 1，`last.pt` 有、`best.pt` 无。结论见 2.6。
-- [ ] 2026-12-02：与 A 对齐训练预算（`max_episodes` / `total_steps` / `total_ticks`），决定是否重跑纯 PPO（建议 `--max-episodes 1000` 或固定 `survive_day`）；同时写 `submission.py` 骨架并做接口自检。
-- [ ] 拿到 A 的 `bc.pt` 后：验证 checkpoint → 启动 DAPG 主实验 → 视时间补消融。
+- [x] 2026-12-02：合并 A 的 `feature/expert-imitation`；`tests.test_mc_rl` 33 项 OK（2 跳过）；`bc.pt` 放到 `runs/bc_v2/bc.pt` 并校验 SHA；mock DAPG 与真实短 DAPG 冒烟均通过。见 2.7。
+- [ ] 2026-12-02 晚：与 A 对齐训练口径（聚焦 vs 全课程、`total_steps`、`max_episodes`），启动 DAPG 主实验；纯 PPO 对照用同一任务/预算。
+- [ ] 训练完成后：10 种子评测 BC v2 / DAPG，决定最终提交权重；写 `submission.py` 并跑官方 `evaluate(agent)`。
 - [ ] 训练完成后：CLI 10 种子评测（DAPG + 纯 PPO）→ 官方 `evaluate(agent)` → 打包。
 - [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。
