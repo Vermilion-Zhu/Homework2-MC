@@ -199,27 +199,26 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 | 可选：纯向量 PPO | 无 | 0 | mlp | 作业路线 2 官方配方 |
 | BC-only | A 提供 | — | — | 直接用于对比 |
 
-### 4.1 纯 PPO 对照（可立刻开跑）
+### 4.1 纯 PPO 对照（聚焦目标）
 
 ```bash
-xvfb-run -a python scripts/mcrl.py ppo --run runs/ppo_pure --arch cnn \
-    --num-envs 5 --total-steps 100000 --max-episodes 100 --device cpu --torch-threads 2
+xvfb-run -a python scripts/mcrl.py ppo --run runs/ppo_target --arch cnn \
+    --tasks nightfall,survive_day --staged 0 \
+    --num-envs 4 --total-steps 100000 --max-episodes 1000 \
+    --device cpu --torch-threads 2
 ```
 
-> 实测 `--max-episodes 100` 会在约 30 分钟、100 局时结束在 stage 1；要让 `total_steps` 生效并训练到 `survive_day`，改为 `--max-episodes 1000`（与 DAPG 的预算对齐后再定）。
+- 和 DAPG 主实验同任务、同预算，用来隔离“BC 初始化 + 在线 BC 损失”的作用。
+- 首夜全课程 `--max-episodes 100` 的结果保留为课程失败案例（见 2.6）；全课程重跑用 `--max-episodes 1000`。
+- 作业文档的 mlp 版可把 `--arch mlp`，时间允许再补。
 
-内存紧张就降到 `--num-envs 4`。作业文档的 mlp 版本（时间允许再补）：
-
-```bash
-xvfb-run -a python scripts/mcrl.py ppo --run runs/ppo_mlp --arch mlp \
-    --num-envs 5 --total-steps 100000 --max-episodes 100 --device cpu --torch-threads 2
-```
-
-### 4.2 DAPG 主实验（等 A 的 bc.pt）
+### 4.2 DAPG 主实验（聚焦目标）
 
 ```bash
-xvfb-run -a python scripts/mcrl.py ppo --run runs/dapg \
-    --init runs/dagger/bc.pt --num-envs 5 --total-steps 100000 --max-episodes 100 \
+xvfb-run -a python scripts/mcrl.py ppo --run runs/dapg_main \
+    --init runs/bc_v2/bc.pt --pov-size 64 --action-repeat 8 \
+    --tasks nightfall,survive_day --staged 0 \
+    --num-envs 4 --total-steps 100000 --max-episodes 1000 \
     --bc-coef 0.5 --bc-decay 0.98 --lr 1e-4 --device cpu --torch-threads 2
 ```
 
@@ -227,7 +226,9 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/dapg \
 
 ```bash
 xvfb-run -a python scripts/mcrl.py ppo --run runs/dapg_no_bc \
-    --init runs/dagger/bc.pt --num-envs 5 --total-steps 100000 --max-episodes 100 \
+    --init runs/bc_v2/bc.pt --pov-size 64 --action-repeat 8 \
+    --tasks nightfall,survive_day --staged 0 \
+    --num-envs 4 --total-steps 100000 --max-episodes 1000 \
     --bc-coef 0 --lr 1e-4 --device cpu --torch-threads 2
 ```
 
@@ -236,13 +237,13 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/dapg_no_bc \
 ```bash
 # DAPG 主策略
 xvfb-run -a python scripts/mcrl.py eval \
-    --agent policy --checkpoint runs/dapg/best.pt \
-    --workers 5 --record --out runs/eval/dapg.json
+    --agent policy --checkpoint runs/dapg_main/best.pt \
+    --workers 5 --record --out runs/eval/dapg_main.json
 
 # 纯 PPO 对照
 xvfb-run -a python scripts/mcrl.py eval \
-    --agent policy --checkpoint runs/ppo_pure/best.pt \
-    --workers 5 --record --out runs/eval/ppo_pure.json
+    --agent policy --checkpoint runs/ppo_target/best.pt \
+    --workers 5 --record --out runs/eval/ppo_target.json
 ```
 
 正式入口（`submission.py` 完成后）：
@@ -263,24 +264,33 @@ write_report(report, 'results/policy.json')
 - **`best.pt` 是条件保存**：只有 `selection_score(...)` 非空且超过历史最佳时才写。对 `survive_day` 的要求是至少打满 3 局，所以课程还没解锁到该阶段时 `best.pt` 可能不存在。
 - 纯 PPO 对照如果只生成了 `last.pt`，直接用 `last.pt` 做消融评测即可；如果一定要 `best.pt`，可以加 `--start-stage 3`（或 `--staged 0`）重跑，但这会改变训练分布，需要在报告里说明。
 - 训练同时会生成 `config.json`、`metrics.jsonl`、`episodes.jsonl`、`log.txt`、`dashboard.html`；`replay_every=20` 时每 20 次更新给 0 号环境保存一局回放。
-- 训练后先检查 `runs/dapg/best.pt` / `runs/ppo_pure/best.pt` 是否存在；不存在时不要直接拿空路径去评测。
+- 训练后先检查 `runs/dapg_main/best.pt` / `runs/ppo_target/best.pt` 是否存在；不存在时不要直接拿空路径去评测。
 
-### 4.5 夜间启动脚本
+### 4.5 夜间启动脚本（DAPG / PPO）
 
-新增 `scripts/run_ppo_overnight.sh`，默认启动纯 PPO 对照（4 环境、cnn、100k 决策步），可用环境变量覆盖：
+`scripts/run_overnight.sh` 是通用启动器，两个 wrapper：
 
 ```bash
-# 睡前启动（返回 PID，终端关掉也不影响）
+# 默认 DAPG 主实验：runs/dapg_main，init runs/bc_v2/bc.pt，
+# tasks=nightfall,survive_day，staged=0，4 env，100k 步，bc .5/.98，lr 1e-4
+bash scripts/run_dapg_overnight.sh
+
+# 默认纯 PPO 对照：runs/ppo_target，cnn，同任务/预算，lr 3e-4，从零
 bash scripts/run_ppo_overnight.sh
 
 # 想用 5 环境（内存紧张慎用）
-NUM_ENVS=5 bash scripts/run_ppo_overnight.sh
+NUM_ENVS=5 bash scripts/run_dapg_overnight.sh
 
 # 只打印将执行的命令
-DRY_RUN=1 bash scripts/run_ppo_overnight.sh
+DRY_RUN=1 bash scripts/run_dapg_overnight.sh
 
 # 第二天查看状态、日志、last.pt/best.pt
+bash scripts/run_dapg_overnight.sh status
 bash scripts/run_ppo_overnight.sh status
+
+# 全课程（可选）
+TASKS=explore,wood,craft,tools,hunt,eat,shelter,nightfall,survive_day,torch \
+STAGED=1 MAX_EPISODES=1000 bash scripts/run_dapg_overnight.sh
 ```
 
 注意：脚本只负责后台运行；锁屏可以，但 **Windows 不能进入睡眠/休眠**，否则 WSL 会暂停、训练停止。请在电源设置里把“接通电源时睡眠”设为“从不”，并保持电源适配器连接。
@@ -289,9 +299,10 @@ bash scripts/run_ppo_overnight.sh status
 
 | 参数 | 纯 PPO 对照 | DAPG 主实验 |
 | --- | --- | --- |
-| 初始化 | 无 | `runs/dagger/bc.pt` |
+| 初始化 | 无 | `runs/bc_v2/bc.pt` |
 | 网络 | cnn（另可选 mlp） | cnn（跟随 checkpoint） |
-| `num_envs` | 5（内存紧张 4） | 5（内存紧张 4） |
+| 任务 / 课程 | `nightfall,survive_day`，`--staged 0` | 同左 |
+| `num_envs` | 4（内存允许可 5） | 4（内存允许可 5） |
 | `rollout_steps` | 256 | 256 |
 | `epochs` / `minibatch` | 4 / 256 | 4 / 256 |
 | `gamma` / `lam` | 0.99 / 0.95 | 0.99 / 0.95 |
@@ -303,7 +314,7 @@ bash scripts/run_ppo_overnight.sh status
 | `bc_min` | 0 | 0 |
 | `critic_warmup` | — | 3 |
 | `total_steps` | 100000 | 100000 |
-| `max_episodes` | 100 | 100 |
+| `max_episodes` | 1000（保险，实际由 `total_steps` 先到） | 1000 |
 | `action_repeat` | 8 | 8 |
 | 训练种子 | 1000–1999 | 1000–1999 |
 | 评测种子 | 11,23,47,83,149,211,307,401,503,607 | 同左 |
@@ -350,7 +361,8 @@ bash scripts/run_ppo_overnight.sh status
 - [x] 2026-12-01：实现 `compute_gae` / `ppo_loss`；单元测试、mock PPO、mock DAPG、真实短跑校准完成。
 - [x] 2026-12-01 夜间：纯 PPO 对照已启动并跑完，但 `--max-episodes 100` 在约 32 分钟、100 局时结束；只到 stage 1，`last.pt` 有、`best.pt` 无。结论见 2.6。
 - [x] 2026-12-02：合并 A 的 `feature/expert-imitation`；`tests.test_mc_rl` 33 项 OK（2 跳过）；`bc.pt` 放到 `runs/bc_v2/bc.pt` 并校验 SHA；mock DAPG 与真实短 DAPG 冒烟均通过。见 2.7。
-- [ ] 2026-12-02 晚：与 A 对齐训练口径（聚焦 vs 全课程、`total_steps`、`max_episodes`），启动 DAPG 主实验；纯 PPO 对照用同一任务/预算。
+- [x] 2026-12-02：夜间脚本扩展为 `scripts/run_dapg_overnight.sh` / `scripts/run_ppo_overnight.sh`（共用 `run_overnight.sh`），默认聚焦方案，DRY_RUN 验证通过。
+- [ ] 2026-12-02 晚：`bash scripts/run_dapg_overnight.sh` 启动 DAPG 主实验（4–6 h）；纯 PPO 对照用同一任务/预算。
 - [ ] 训练完成后：10 种子评测 BC v2 / DAPG，决定最终提交权重；写 `submission.py` 并跑官方 `evaluate(agent)`。
 - [ ] 训练完成后：CLI 10 种子评测（DAPG + 纯 PPO）→ 官方 `evaluate(agent)` → 打包。
 - [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。
