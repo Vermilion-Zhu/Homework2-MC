@@ -124,6 +124,16 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 
 这是发布包用来检查“初始仓库有 5 个 TODO”的自检；实现 TODO 后计数必然变化，**不是 PPO 实现错误**。最终提交不包含 `tests/`，不影响助教评测。团队可以二选一：把该测试的期望计数更新为当前值，或接受这条发布自检失败并在提交说明里注明。
 
+### 2.6 实际夜间纯 PPO 运行（2026-12-01）
+
+- 启动：2026-12-01 23:33，参数为 `--arch cnn --num-envs 4 --total-steps 100000 --max-episodes 100 --device cpu --torch-threads 2`。
+- 结束：2026-12-02 00:05，约 32 分钟；进程已正常退出（`status` 显示未运行），不是崩溃。
+- 结果：12 次更新，**14,243 / 100,000** 决策步，189,577 ticks，100 局；fps 99–108。
+- 课程只到 **stage 1**：explore 38、wood 19、craft 5、shelter 38；没有 tools / hunt / eat / nightfall / survive_day。
+- 停止原因：`max_episodes=100` 上限先到（`train_ppo` 的 `total_ticks` / `total_steps` / `max_episodes` 谁先到谁停），100k 决策步远未用完。
+- checkpoint：`last.pt` 在 update 10 和结束时保存；**没有 `best.pt`**，因为 `selection_score` 要求 `survive_day` 至少打满 3 局，当前为 0。
+- 结论：这是一次 stage-0/1 的训练，不能当作最终 `survive_day` 的纯 PPO 对照；需要和 A 对齐预算后重跑（例如 `--max-episodes 1000` 让 `total_steps` 生效，或固定 `--tasks survive_day`）。
+
 ## 3. 训练时间估算
 
 ### 3.1 机器约束
@@ -133,6 +143,8 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 - 不要同时跑训练和评测；资源缓存已把每个实例的资源复制降到约 8 秒（见 `WSL_SETUP.md`）。
 
 ### 3.2 估算
+
+**重要修正（2026-12-02）**：如果保留作业示例的 `--max-episodes 100`，4 环境实际约 30 分钟就结束（实测 12 次更新、100 局、14,243 决策步），根本用不到 100k 决策步，也到不了 `survive_day`；下面的 4–6 小时估算只在把 `max_episodes` 调大（如 1000）让 `total_steps` 生效时成立。重跑前先和 A 统一预算。
 
 以实测 4 环境 76.8–101 ticks/s、14.4 ticks/决策步为基准：
 
@@ -170,6 +182,8 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 xvfb-run -a python scripts/mcrl.py ppo --run runs/ppo_pure --arch cnn \
     --num-envs 5 --total-steps 100000 --max-episodes 100 --device cpu --torch-threads 2
 ```
+
+> 实测 `--max-episodes 100` 会在约 30 分钟、100 局时结束在 stage 1；要让 `total_steps` 生效并训练到 `survive_day`，改为 `--max-episodes 1000`（与 DAPG 的预算对齐后再定）。
 
 内存紧张就降到 `--num-envs 4`。作业文档的 mlp 版本（时间允许再补）：
 
@@ -311,7 +325,8 @@ bash scripts/run_ppo_overnight.sh status
 ## 9. 下一步
 
 - [x] 2026-12-01：实现 `compute_gae` / `ppo_loss`；单元测试、mock PPO、mock DAPG、真实短跑校准完成。
-- [ ] 2026-12-02：启动纯 PPO 对照（`runs/ppo_pure`），同时写 `submission.py` 骨架并做接口自检。
+- [x] 2026-12-01 夜间：纯 PPO 对照已启动并跑完，但 `--max-episodes 100` 在约 32 分钟、100 局时结束；只到 stage 1，`last.pt` 有、`best.pt` 无。结论见 2.6。
+- [ ] 2026-12-02：与 A 对齐训练预算（`max_episodes` / `total_steps` / `total_ticks`），决定是否重跑纯 PPO（建议 `--max-episodes 1000` 或固定 `survive_day`）；同时写 `submission.py` 骨架并做接口自检。
 - [ ] 拿到 A 的 `bc.pt` 后：验证 checkpoint → 启动 DAPG 主实验 → 视时间补消融。
 - [ ] 训练完成后：CLI 10 种子评测（DAPG + 纯 PPO）→ 官方 `evaluate(agent)` → 打包。
 - [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。

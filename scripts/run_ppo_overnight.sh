@@ -8,6 +8,9 @@
 #   DRY_RUN=1 bash scripts/run_ppo_overnight.sh       # 只打印命令，不启动
 #
 # 可覆盖：RUN / NUM_ENVS / TOTAL_STEPS / MAX_EPISODES / ARCH / LOG
+#
+# 注意：MAX_EPISODES=100（作业示例）实测在 4 环境下约 30 分钟、只到 stage 1 就结束；
+# 想跑满 100k 决策步并让课程推进到 survive_day，用 MAX_EPISODES=1000 左右。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
