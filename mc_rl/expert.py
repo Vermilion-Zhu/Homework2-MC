@@ -57,6 +57,10 @@ class Expert:
         self.shaft_anchor = None
         self.committed = False
         self.ground_search = 0
+        self.craft_tries = 0
+        self.last_tools = 0
+        self.hunt_stuck = 0
+        self.hunt_wander = 0
 
     # ------------------------------------------------------------ 基础动作
     def _turn_towards(self, state, yaw_target):
@@ -121,8 +125,12 @@ class Expert:
         """在水里或掉到出生点以下太深：朝出生点方向边跳边走（跳可以游泳、爬坡）。"""
         if mem is None or mem.spawn is None:
             return "forward_jump"
+        if state["air"] < 275:
+            return "forward_jump"
         dx, dz = mem.spawn[0] - state["x"], mem.spawn[2] - state["z"]
         turn = self._turn_towards(state, math.degrees(math.atan2(-dx, dz)))
+        if state["air"] < 290 and (mem.decisions % 4 != 0):
+            return "forward_jump"
         if turn and math.hypot(dx, dz) > 2:
             return turn
         if abs(state["pitch"]) > 20:
@@ -243,7 +251,7 @@ class Expert:
             return None
         if tracker.collected["log"] < 3 and state["planks"] < 6:
             return self.chop_toward(state, priv)
-        return self.craft_chain(state, want_tools=True, tracker=tracker) or self.chop_toward(state, priv)
+        return self.craft_chain(state, want_tools=True, tracker=tracker, sword_first=True) or self.chop_toward(state, priv)
 
     def hunt(self, state, priv):
         if state["wooden_sword"] >= 1 and state["hand"] != "wooden_sword":
@@ -254,9 +262,20 @@ class Expert:
         ray = (priv or {}).get("ray")
         if ray and ray["hit"] == "entity" and ray["type"] in ANIMALS and ray["distance"] <= 3.2:
             return "attack"
+        if self.hunt_wander > 0:
+            self.hunt_wander -= 1
+            return self.wander(state, priv)
         targets = drops or animals
         if not targets:
             return self.wander(state, priv)
+        if state["stuck"] >= 2:
+            self.hunt_stuck += 1
+        else:
+            self.hunt_stuck = 0
+        if self.hunt_stuck >= 8:
+            self.hunt_stuck = 0
+            self.hunt_wander = 12
+            return "turn_right_big" if self.turn_dir > 0 else "turn_left_big"
         target = min(targets, key=lambda e: math.hypot(e["dx"], e["dz"]))
         yaw, pitch, horiz = target_angles(target["dx"], target["dy"] + 0.6, target["dz"])
         turn = self._turn_towards(state, yaw)
@@ -266,6 +285,7 @@ class Expert:
             if abs(state["pitch"]) > 30:
                 return "look_level"
             if self._hazard_ahead(state, priv) and horiz > 3:
+                self.hunt_wander = 8
                 return "turn_right_big" if self.turn_dir > 0 else "turn_left_big"
             return self._go(state, priv)
         look = self._pitch_towards(state, pitch, tolerance=15)
@@ -293,16 +313,25 @@ class Expert:
             if self.place_tries % 3 == 0:
                 return "turn_right_big" if self.place_tries % 6 == 0 else "back"
             return "place_table"
+        tools_now = state["wooden_sword"] + state["wooden_pickaxe"]
+        if tools_now > self.last_tools:
+            self.last_tools = tools_now
+            self.craft_tries = 0
         if want_tools and state["table_near"] > 0.5:
-            if sword_first:
-                if state["wooden_sword"] < 1 and state["planks"] >= 2 and state["stick"] >= 1:
-                    return "craft_sword"
-                if state["wooden_sword"] >= 1 and state["hand"] != "wooden_sword":
-                    return "equip_sword"
-            if state["wooden_pickaxe"] < 1 and state["planks"] >= 3 and state["stick"] >= 2:
-                return "craft_pickaxe"
-            if state["wooden_sword"] < 1 and state["planks"] >= 2 and state["stick"] >= 1:
-                return "craft_sword"
+            if sword_first and state["wooden_sword"] >= 1 and state["hand"] != "wooden_sword":
+                return "equip_sword"
+            if self.craft_tries >= 12:
+                return None
+            need_sword = state["wooden_sword"] < 1 and state["planks"] >= 2 and state["stick"] >= 1
+            need_pick = state["wooden_pickaxe"] < 1 and state["planks"] >= 3 and state["stick"] >= 2
+            action = ("craft_sword" if need_sword else ("craft_pickaxe" if need_pick else None)) if sword_first                 else ("craft_pickaxe" if need_pick else ("craft_sword" if need_sword else None))
+            if action is not None:
+                self.craft_tries += 1
+                if self.craft_tries % 4 == 3:
+                    return "chop"
+                if self.craft_tries % 4 == 0:
+                    return "back"
+                return action
         return None
 
     def shaft_depth(self, state):
@@ -521,6 +550,24 @@ class Expert:
         有用的量：mem.ticks（当前刻）、state["dist"]（离出生点）、priv["nearest_log"/"nearest_animal"]、
         tracker.collected / tracker.events、self.committed（已经挖下去了）。
         """
-        raise NotImplementedError(
-            "TODO(学生)：设计老师的生存策略：白天在哪里做什么、什么时候躲、躲在哪里、饿了怎么办"
-        )
+        if hungry and (not self.committed or state["sealed"] >= 1):
+            return self.eat(state)
+        if self.committed or mem.ticks >= self.shelter_tick or state["sun"] < 0.5:
+            return self.shelter(state, tracker, priv)
+        if priv is None:
+            if mem.ticks >= self.safe_shelter_tick:
+                return self.shelter(state, tracker, priv)
+            return self.wander(state, priv)
+        # 1. 白天前期：砍树、建工作台并做木剑和木镐
+        if (state["wooden_sword"] < 1 or state["wooden_pickaxe"] < 1) and self.craft_tries < 12 and mem.ticks < self.hunt_until:
+            step = self.craft_chain(state, want_tools=True, tracker=tracker, sword_first=True)
+            if step:
+                return step
+            return self.chop_toward(state, priv)
+        # 2. 工具备齐后：在日落前打猎储备肉类
+        if mem.ticks < self.hunt_until and state["meat"] < 3:
+            return self.hunt(state, priv)
+        # 3. 食物充足时在出生点附近继续采集或准备避难
+        if state["dist"] > 24:
+            return self.go_home(state, mem)
+        return self.chop_toward(state, priv)
