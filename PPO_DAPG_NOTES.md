@@ -165,6 +165,19 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 - checkpoint：`best.pt` 在 **update 16（20,480 步，select_score 77.5）** 保存；`last.pt` 在 update 79（100k 步，select 69.0）。后段 select_score 在 65–71.5 波动，**best 是早期模型，不能默认它比 last 好**，必须实测对比。
 - 下一步：用 4 个官方种子（11/23/47/83）快速对比 DAPG `best.pt` / `last.pt` 与 A 的 BC v2（median 23,907，3/4）；再测 `policy_safe` / water_guard（主要死因是 drown）；胜者跑完整 10 种子。
 
+**4 种子实测结果（2026-12-03）**
+
+| 策略 | 中位存活 | 活过一天 | 死因 |
+| --- | --- | --- | --- |
+| A 的 BC v2（`policy`） | 23,907.0 | 3/4 | drown 1（seed 23） |
+| DAPG `best.pt` | 23,942.0 | **4/4** | 无 |
+| DAPG `last.pt` | **23,947.5** | **4/4** | 无 |
+| BC v2 + `policy_safe`（water_guard） | 21,452.5 | 2/4 | cave 2（seed 47/83） |
+
+- DAPG `best` 和 `last` 都 4/4，且 seed 23 不再溺水；`last` 的中位数和最小存活略好（seed 11：23,941 vs 23,898）。
+- **water_guard 不建议用于 BC v2**：它救回了 seed 23，但让 seed 47/83 掉进洞穴，整体从 3/4 降到 2/4。DAPG 不用 water_guard 已经 4/4。
+- 暂定最终候选：**`runs/dapg_main/last.pt`**；下一步跑 10 个官方种子，确认后写 `submission.py`。
+
 ## 3. 训练时间估算
 
 ### 3.1 机器约束
@@ -371,6 +384,7 @@ STAGED=1 MAX_EPISODES=1000 bash scripts/run_dapg_overnight.sh
 - [x] 2026-12-02：合并 A 的 `feature/expert-imitation`；`tests.test_mc_rl` 33 项 OK（2 跳过）；`bc.pt` 放到 `runs/bc_v2/bc.pt` 并校验 SHA；mock DAPG 与真实短 DAPG 冒烟均通过。见 2.7。
 - [x] 2026-12-02：夜间脚本扩展为 `scripts/run_dapg_overnight.sh` / `scripts/run_ppo_overnight.sh`（共用 `run_overnight.sh`），默认聚焦方案，DRY_RUN 验证通过。
 - [x] 2026-12-02 晚：`bash scripts/run_dapg_overnight.sh` 完成 DAPG 主实验（100k 步、5 环境、3.3 h），产出 `best.pt` / `last.pt`。见 2.9。
-- [ ] 2026-12-03：4 种子快速对比 DAPG best/last 与 BC v2，并测 water_guard；胜者跑 10 种子；写 `submission.py` 并跑官方 `evaluate(agent)`。
+- [x] 2026-12-03：4 种子对比完成：DAPG best 4/4（23,942）、last 4/4（23,947.5）、BC v2 3/4（23,907）；BC v2 + water_guard 反而 2/4（cave）。暂定 `last.pt` 为最终候选。
+- [ ] 2026-12-03：DAPG `last.pt` 跑完整 10 种子；写 `submission.py` 并跑官方 `evaluate(agent)`；视时间补纯 PPO 聚焦对照。
 - [ ] 训练完成后：CLI 10 种子评测（DAPG + 纯 PPO）→ 官方 `evaluate(agent)` → 打包。
 - [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。
