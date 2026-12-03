@@ -178,6 +178,13 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 - **water_guard 不建议用于 BC v2**：它救回了 seed 23，但让 seed 47/83 掉进洞穴，整体从 3/4 降到 2/4。DAPG 不用 water_guard 已经 4/4。
 - 暂定最终候选：**`runs/dapg_main/last.pt`**；下一步跑 10 个官方种子，确认后写 `submission.py`。
 
+**10 种子实测（`last.pt`，2026-12-03）**
+
+- 中位存活 **23,939.5**，**9/10 活过一天**；唯一失败是 seed 23（存活 8,051，drown），其余 9 个种子存活 23,919–23,979，life/food 均为 20。
+- 注意 CLI `--agent policy` 的 `PolicyAgent` 默认是**随机采样**；同一 seed 23 在 4 种子评测中活过（23,987），10 种子评测中溺水（8,051），存在采样方差。`submission.py` 使用 `deterministic=True`，官方 `evaluate(agent)` 的最终结果可能不同，必须实测。
+- `submission.py` 已创建，`runs/dapg_main/last.pt` 复制到 `weights/best.pt`；接口自检通过（`callable(agent)=True`，pov 64，deterministic）。
+- 下一步：官方 `evaluate(agent)` 10 种子（串行，约 1.5–2 小时）。
+
 ## 3. 训练时间估算
 
 ### 3.1 机器约束
@@ -385,6 +392,7 @@ STAGED=1 MAX_EPISODES=1000 bash scripts/run_dapg_overnight.sh
 - [x] 2026-12-02：夜间脚本扩展为 `scripts/run_dapg_overnight.sh` / `scripts/run_ppo_overnight.sh`（共用 `run_overnight.sh`），默认聚焦方案，DRY_RUN 验证通过。
 - [x] 2026-12-02 晚：`bash scripts/run_dapg_overnight.sh` 完成 DAPG 主实验（100k 步、5 环境、3.3 h），产出 `best.pt` / `last.pt`。见 2.9。
 - [x] 2026-12-03：4 种子对比完成：DAPG best 4/4（23,942）、last 4/4（23,947.5）、BC v2 3/4（23,907）；BC v2 + water_guard 反而 2/4（cave）。暂定 `last.pt` 为最终候选。
-- [ ] 2026-12-03：DAPG `last.pt` 跑完整 10 种子；写 `submission.py` 并跑官方 `evaluate(agent)`；视时间补纯 PPO 聚焦对照。
+- [x] 2026-12-03：DAPG `last.pt` 10 种子评测：中位 23,939.5，9/10 过一天，仅 seed 23 溺水；`submission.py` 已创建并通过接口自检。
+- [ ] 2026-12-03：跑官方 `evaluate(agent)`（deterministic，串行 10 种子，约 1.5–2 h）；视结果决定是否尝试 best.pt / water_guard；之后补纯 PPO 聚焦对照与打包。
 - [ ] 训练完成后：CLI 10 种子评测（DAPG + 纯 PPO）→ 官方 `evaluate(agent)` → 打包。
 - [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。
