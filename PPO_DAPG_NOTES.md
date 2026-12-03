@@ -157,6 +157,14 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 - 分工图里的 `--total-ticks 100000` 是游戏刻，约等于 7k 决策步、几局；建议统一用作业文档的 `--total-steps 100000`（决策步）。
 - 当前建议：DAPG 主实验用聚焦口径（BC v2 已有技能，目标是生存）；纯 PPO 对照用同一任务/预算从零跑；全课程可作为第二个 DAPG 运行或报告里的失败案例。最终以和 A 对齐为准。
 
+### 2.9 DAPG 主实验首夜结果（2026-12-02 23:30 → 12-03 02:52）
+
+- 实际配置：**5 环境**、100k 决策步、聚焦 `nightfall,survive_day`、`bc_coef 0.5/decay 0.98`、`lr 1e-4`、`pov 64`、`action_repeat 8`；79 次更新、1,668,324 ticks、11,925 s（**3.31 h**），fps ~140。
+- 训练指标（最近 50 局）：`survive_day` n=50、success 0.78、mean survival 20,306、score 69.0；`nightfall` n=41、success 0.68、mean 13,170、score 48.0；`bc_acc` 0.51。
+- 全部 94 局：`survive_day` n=53、success 0.774、median 23,978；`nightfall` n=41、success 0.683、median 16,008。死因：drown 20、cave 3、night_monster 1、fall 1；`survive_day` 内没有 night_monster。
+- checkpoint：`best.pt` 在 **update 16（20,480 步，select_score 77.5）** 保存；`last.pt` 在 update 79（100k 步，select 69.0）。后段 select_score 在 65–71.5 波动，**best 是早期模型，不能默认它比 last 好**，必须实测对比。
+- 下一步：用 4 个官方种子（11/23/47/83）快速对比 DAPG `best.pt` / `last.pt` 与 A 的 BC v2（median 23,907，3/4）；再测 `policy_safe` / water_guard（主要死因是 drown）；胜者跑完整 10 种子。
+
 ## 3. 训练时间估算
 
 ### 3.1 机器约束
@@ -362,7 +370,7 @@ STAGED=1 MAX_EPISODES=1000 bash scripts/run_dapg_overnight.sh
 - [x] 2026-12-01 夜间：纯 PPO 对照已启动并跑完，但 `--max-episodes 100` 在约 32 分钟、100 局时结束；只到 stage 1，`last.pt` 有、`best.pt` 无。结论见 2.6。
 - [x] 2026-12-02：合并 A 的 `feature/expert-imitation`；`tests.test_mc_rl` 33 项 OK（2 跳过）；`bc.pt` 放到 `runs/bc_v2/bc.pt` 并校验 SHA；mock DAPG 与真实短 DAPG 冒烟均通过。见 2.7。
 - [x] 2026-12-02：夜间脚本扩展为 `scripts/run_dapg_overnight.sh` / `scripts/run_ppo_overnight.sh`（共用 `run_overnight.sh`），默认聚焦方案，DRY_RUN 验证通过。
-- [ ] 2026-12-02 晚：`bash scripts/run_dapg_overnight.sh` 启动 DAPG 主实验（4–6 h）；纯 PPO 对照用同一任务/预算。
-- [ ] 训练完成后：10 种子评测 BC v2 / DAPG，决定最终提交权重；写 `submission.py` 并跑官方 `evaluate(agent)`。
+- [x] 2026-12-02 晚：`bash scripts/run_dapg_overnight.sh` 完成 DAPG 主实验（100k 步、5 环境、3.3 h），产出 `best.pt` / `last.pt`。见 2.9。
+- [ ] 2026-12-03：4 种子快速对比 DAPG best/last 与 BC v2，并测 water_guard；胜者跑 10 种子；写 `submission.py` 并跑官方 `evaluate(agent)`。
 - [ ] 训练完成后：CLI 10 种子评测（DAPG + 纯 PPO）→ 官方 `evaluate(agent)` → 打包。
 - [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。
