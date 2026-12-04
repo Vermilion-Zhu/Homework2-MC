@@ -185,6 +185,15 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 - `submission.py` 已创建，`runs/dapg_main/last.pt` 复制到 `weights/best.pt`；接口自检通过（`callable(agent)=True`，pov 64，deterministic）。
 - 下一步：官方 `evaluate(agent)` 10 种子（串行，约 1.5–2 小时）。
 
+### 2.10 全课程 DAPG 结果（2026-12-03 夜 → 12-04 03:35）
+
+- 配置：`runs/dapg_skills`，4 环境，全部 10 个任务，`staged=1`，`max_episodes=1000`，`total_steps=100000`，`bc_decay=0.995`；98 次更新、274 局、1,378,961 ticks、12,626 s（3.5 h），fps ~109。
+- 课程：在 240 局时解锁到 **stage 4**（unlock_history `[45→1, 90→2, 188→3, 240→4]`），但主要是靠“每任务 12 局”的保底解锁，不是技能掌握。
+- 各任务训练成功率：explore 0.18、wood 0.145、craft 0.071、tools **0**、hunt **0**、eat **0**、shelter 0.828、nightfall 0.60（n=10）、survive_day 0.667（n=27）；mean score 29.9。
+- 里程碑：wood 只有 log1 24/62、log3 9/62；craft 仅 table 1/14；tools 只有 log3 1/18，没有 sword/pickaxe；hunt/eat 没有 meat；survive_day 中 t24000 18/27，但 log1 仅 6/27、table 4/27、shelter 11/27。每类任务里 `dirt` 采集量都远高于 log/plank。
+- checkpoint：best.pt 在 update 88（90,112 步，select_score 66.59），last.pt 在 update 98（100k 步）。
+- 结论：**全课程并没有修复技能塌缩**；策略仍然以挖土/封顶为主，只是把少量 log/table 带回了 `survive_day`，但 tools/hunt/eat 仍然为 0，survive_day 成功率也从聚焦版的 0.774 降到 0.667。说明问题不只是任务采样，PPO 的生存局部最优和 BC 锚定强度也有关。
+
 ## 3. 训练时间估算
 
 ### 3.1 机器约束
@@ -393,6 +402,8 @@ STAGED=1 MAX_EPISODES=1000 bash scripts/run_dapg_overnight.sh
 - [x] 2026-12-02 晚：`bash scripts/run_dapg_overnight.sh` 完成 DAPG 主实验（100k 步、5 环境、3.3 h），产出 `best.pt` / `last.pt`。见 2.9。
 - [x] 2026-12-03：4 种子对比完成：DAPG best 4/4（23,942）、last 4/4（23,947.5）、BC v2 3/4（23,907）；BC v2 + water_guard 反而 2/4（cave）。暂定 `last.pt` 为最终候选。
 - [x] 2026-12-03：DAPG `last.pt` 10 种子评测：中位 23,939.5，9/10 过一天，仅 seed 23 溺水；`submission.py` 已创建并通过接口自检。
-- [ ] 2026-12-03：跑官方 `evaluate(agent)`（deterministic，串行 10 种子，约 1.5–2 h）；视结果决定是否尝试 best.pt / water_guard；之后补纯 PPO 聚焦对照与打包。
-- [ ] 训练完成后：CLI 10 种子评测（DAPG + 纯 PPO）→ 官方 `evaluate(agent)` → 打包。
+- [x] 官方 deterministic 10 种子：6/10，中位 23,974.5；stochastic 前 4 种子 3/4。deterministic 策略明显更脆，官方最终口径需要再定。
+- [x] 2026-12-03 夜：全课程 DAPG 完成（`runs/dapg_skills`）；技能没有恢复：tools/hunt/eat 成功率 0，survive_day 0.667，仍然以挖土/庇护为主。见 2.10。
+- [ ] 当前决策：继续用 DAPG（聚焦版）还是回退 A 的 BC v2；是否再跑一次强 BC 锚定的 DAPG；官方 10 种子 BC v2 尚未测。
+- [ ] 最终：确定提交权重 → 官方 `evaluate(agent)` → 打包 results/replay/report。
 - [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。
