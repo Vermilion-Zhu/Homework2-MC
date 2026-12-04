@@ -78,7 +78,7 @@ if [ "${1:-}" = "status" ]; then
     if [ -f "$RUN/best.pt" ]; then
         echo "best.pt 已生成"
     else
-        echo "best.pt 尚未生成：需要 survive_day 至少打满 3 局；评测可先用 last.pt"
+        echo "best.pt 尚未生成：若训练任务不含 survive_day，选择指标会退化为任务平均分；没有 best 时用 last.pt"
     fi
     echo "--- 最近 metrics ---"
     tail -n 2 "$RUN/metrics.jsonl" 2>/dev/null || echo "(暂无)"

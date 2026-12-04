@@ -332,6 +332,33 @@ STAGED=1 MAX_EPISODES=1000 bash scripts/run_dapg_overnight.sh
 
 注意：脚本只负责后台运行；锁屏可以，但 **Windows 不能进入睡眠/休眠**，否则 WSL 会暂停、训练停止。请在电源设置里把“接通电源时睡眠”设为“从不”，并保持电源适配器连接。
 
+### 4.6 E1：技能-only DAPG（2026-12-04 准备，晚上运行）
+
+目的：验证去掉 `shelter/nightfall/survive_day` 的竞争后，策略能否学到更多技能。
+
+| 配置 | 值 |
+| --- | --- |
+| 任务 | `explore,wood,craft,tools,hunt,eat,torch`（不含 survival/shelter） |
+| 课程 | `--staged 0`（不按阶段解锁，全部自适应采样） |
+| 初始化 | `runs/bc_v2/bc.pt` |
+| BC 锚定 | `bc_coef=0.5`、`bc_decay=0.995` |
+| 环境/预算 | 4 env、100k 决策步、`max_episodes=1000` |
+| run 目录 | `runs/dapg_skills_only` |
+| 日志 | `logs/dapg_skills_only_overnight.log` |
+
+```bash
+# 启动（晚上）
+bash scripts/run_skill_only_overnight.sh
+
+# 查看状态
+bash scripts/run_skill_only_overnight.sh status
+
+# 只打印命令
+DRY_RUN=1 bash scripts/run_skill_only_overnight.sh
+```
+
+注意：这个实验**完全不训练生存**，`survive_day` 评测可能因夜间死亡而失败；这正好可以验证“第一天保护期”是否成立。如果技能上来了但存活不行，再考虑加回低权重的 `shelter/survive_day` 或做奖励 shaping 实验。
+
 ## 5. 超参数表（报告可直接用）
 
 | 参数 | 纯 PPO 对照 | DAPG 主实验 |
@@ -404,6 +431,8 @@ STAGED=1 MAX_EPISODES=1000 bash scripts/run_dapg_overnight.sh
 - [x] 2026-12-03：DAPG `last.pt` 10 种子评测：中位 23,939.5，9/10 过一天，仅 seed 23 溺水；`submission.py` 已创建并通过接口自检。
 - [x] 官方 deterministic 10 种子：6/10，中位 23,974.5；stochastic 前 4 种子 3/4。deterministic 策略明显更脆，官方最终口径需要再定。
 - [x] 2026-12-03 夜：全课程 DAPG 完成（`runs/dapg_skills`）；技能没有恢复：tools/hunt/eat 成功率 0，survive_day 0.667，仍然以挖土/庇护为主。见 2.10。
-- [ ] 当前决策：继续用 DAPG（聚焦版）还是回退 A 的 BC v2；是否再跑一次强 BC 锚定的 DAPG；官方 10 种子 BC v2 尚未测。
+- [x] 2026-12-04：准备 E1 技能-only DAPG 脚本 `scripts/run_skill_only_overnight.sh`，DRY_RUN 验证通过；今晚运行。见 4.6。
+- [ ] 2026-12-04 上午：BC v2 官方 10 种子（随机采样、action_repeat=1、串行）正在跑，输出 `results/policy_bc_v2_official.json`。
+- [ ] 当前决策：继续用 DAPG（聚焦版）还是回退 A 的 BC v2；E1 结果决定是否值得再做技能向 DAPG。
 - [ ] 最终：确定提交权重 → 官方 `evaluate(agent)` → 打包 results/replay/report。
 - [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。
