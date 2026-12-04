@@ -194,6 +194,15 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 - checkpoint：best.pt 在 update 88（90,112 步，select_score 66.59），last.pt 在 update 98（100k 步）。
 - 结论：**全课程并没有修复技能塌缩**；策略仍然以挖土/封顶为主，只是把少量 log/table 带回了 `survive_day`，但 tools/hunt/eat 仍然为 0，survive_day 成功率也从聚焦版的 0.774 降到 0.667。说明问题不只是任务采样，PPO 的生存局部最优和 BC 锚定强度也有关。
 
+### 2.11 BC v2 官方 10 种子（2026-12-04）
+
+- 协议：`evaluate(agent)`，`action_repeat=1`，串行 10 个官方种子；`PolicyAgent(deterministic=False)`，未开 water_guard。
+- 中位存活 **23,958.0**，**8/10 活过一天**。
+- 失败：seed 23（6,305，生命 0，按历史大概率 drown）、seed 503（23,467，差 333 刻到 23,800，生命 0）。
+- 其余 8 个种子全部 23,953–23,990；seed 11 虽然过关但 life 只剩 4.83、food 17，比较惊险。
+- 对比：DAPG 聚焦版 CLI 10 种子（随机、action_repeat=8）是 9/10，但技能动作几乎消失；BC v2 的官方 10 种子是 8/10，同时回放里有砍树/合成/工具/战斗，技能分明显更好。
+- 当前建议：如果 E1 不能产出一个技能更完整的 DAPG，最终提交优先考虑 A 的 BC v2；DAPG 的生存优势在官方 stochastic 口径下还需要单独验证（目前只有 prefix 3/4）。
+
 ## 3. 训练时间估算
 
 ### 3.1 机器约束
@@ -432,7 +441,8 @@ DRY_RUN=1 bash scripts/run_skill_only_overnight.sh
 - [x] 官方 deterministic 10 种子：6/10，中位 23,974.5；stochastic 前 4 种子 3/4。deterministic 策略明显更脆，官方最终口径需要再定。
 - [x] 2026-12-03 夜：全课程 DAPG 完成（`runs/dapg_skills`）；技能没有恢复：tools/hunt/eat 成功率 0，survive_day 0.667，仍然以挖土/庇护为主。见 2.10。
 - [x] 2026-12-04：准备 E1 技能-only DAPG 脚本 `scripts/run_skill_only_overnight.sh`，DRY_RUN 验证通过；今晚运行。见 4.6。
-- [ ] 2026-12-04 上午：BC v2 官方 10 种子（随机采样、action_repeat=1、串行）正在跑，输出 `results/policy_bc_v2_official.json`。
-- [ ] 当前决策：继续用 DAPG（聚焦版）还是回退 A 的 BC v2；E1 结果决定是否值得再做技能向 DAPG。
+- [x] 2026-12-04 上午：BC v2 官方 10 种子（随机采样、action_repeat=1、串行）完成：**8/10，中位 23,958**；失败 seed 23、503。见 2.11。
+- [ ] 2026-12-04 晚：运行 E1 技能-only；次日看训练里程碑并测 4 种子 survive_day。
+- [ ] 当前决策：BC v2 是目前技能+生存最稳的候选；E1 若不能产出技能更完整的 DAPG，最终回退 BC v2。
 - [ ] 最终：确定提交权重 → 官方 `evaluate(agent)` → 打包 results/replay/report。
 - [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。
