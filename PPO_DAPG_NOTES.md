@@ -203,6 +203,17 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 - 对比：DAPG 聚焦版 CLI 10 种子（随机、action_repeat=8）是 9/10，但技能动作几乎消失；BC v2 的官方 10 种子是 8/10，同时回放里有砍树/合成/工具/战斗，技能分明显更好。
 - 当前建议：如果 E1 不能产出一个技能更完整的 DAPG，最终提交优先考虑 A 的 BC v2；DAPG 的生存优势在官方 stochastic 口径下还需要单独验证（目前只有 prefix 3/4）。
 
+### 2.12 E1 技能-only 结果（2026-12-04 夜 → 12-05 03:48）
+
+- 配置：4 环境、100k 决策步、345 局、1,115,896 ticks、3.5 h、fps 88；任务 `explore,wood,craft,tools,hunt,eat,torch`，初始化 BC v2，`bc_decay=0.995`。
+- 训练成功率：explore **0.50**、craft **0.406**、wood **0**（log1 只有 4/25）、tools **0**（log3 6/23，无 sword/pickaxe）、hunt **0**（无 meat）、eat **0**、torch **0**（只跑了 2 局）。
+- 里程碑：craft 的 `table/placed` 52/128，explore `dist32` 54/108；但 wood 的 `log3`、tools 的 `sword/pickaxe`、hunt/eat 的 `meat1/ate`、torch 的 `coal/torch` 都没有出现。
+- 采样：`staged=0` 仍然按成功率自适应，最终概率 explore 0.234、craft 0.490、wood/tools/hunt/eat 各 0.064、torch 0.019——**自适应采样又把难技能饿死了**。
+- best.pt 在 update 96（98,304 步，select 20.04），last 在 update 98（100k 步）。
+- 结论：去掉生存/庇护竞争后，explore/craft 这类简单技能明显变好（全课程时只有 0.18/0.07），但 `wood/tools/hunt/eat/torch` 仍然学不会；问题不只在 shelter/survival，**成功驱动的自适应采样 + 难技能的稀疏奖励**也是瓶颈。
+- **不建议为 E1 跑完整官方评测**：它没有训练过生存，且硬技能仍为 0；最多做一次 4 种子 `survive_day` 快速诊断（验证第一天保护/死因），不值得花 1.5–2 小时跑官方 10 种子。
+- 如果继续做技能向实验：把任务采样改成**固定等权**（例如 `--task-weights` 每个技能任务相同），或按任务单独训练，而不是继续用成功率自适应。
+
 ## 3. 训练时间估算
 
 ### 3.1 机器约束
@@ -442,7 +453,7 @@ DRY_RUN=1 bash scripts/run_skill_only_overnight.sh
 - [x] 2026-12-03 夜：全课程 DAPG 完成（`runs/dapg_skills`）；技能没有恢复：tools/hunt/eat 成功率 0，survive_day 0.667，仍然以挖土/庇护为主。见 2.10。
 - [x] 2026-12-04：准备 E1 技能-only DAPG 脚本 `scripts/run_skill_only_overnight.sh`，DRY_RUN 验证通过；今晚运行。见 4.6。
 - [x] 2026-12-04 上午：BC v2 官方 10 种子（随机采样、action_repeat=1、串行）完成：**8/10，中位 23,958**；失败 seed 23、503。见 2.11。
-- [ ] 2026-12-04 晚：运行 E1 技能-only；次日看训练里程碑并测 4 种子 survive_day。
-- [ ] 当前决策：BC v2 是目前技能+生存最稳的候选；E1 若不能产出技能更完整的 DAPG，最终回退 BC v2。
+- [x] 2026-12-04 晚：E1 技能-only 完成（100k 步、3.5 h）；explore 0.50、craft 0.406，但 wood/tools/hunt/eat/torch 仍为 0，不值得跑完整官方评测。见 2.12。
+- [ ] 当前决策：**BC v2 是技能+生存最稳的候选**（官方 8/10，中位 23,958）；最终提交优先 BC v2。若还想做技能向实验，下一轮改用固定等权任务采样/按任务训练，而不是自适应采样。
 - [ ] 最终：确定提交权重 → 官方 `evaluate(agent)` → 打包 results/replay/report。
 - [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。
