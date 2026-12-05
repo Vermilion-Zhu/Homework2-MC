@@ -224,6 +224,14 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 - 定位：纯 PPO 是报告消融，不是最终候选；它从零也能学到一定生存（训练 55.7%），说明对照不算弱，正好用来比较 BC/DAPG 初始化带来的提升。
 - **4 种子评测（`last.pt`，CLI 随机、action_repeat=8）**：中位 **23,922.5**，**3/4**；seed 23 溺水 6,109，seed 11/47/83 全部过关。与 BC v2 的 3/4（23,907）几乎持平，DAPG 聚焦版是 4/4（23,947.5）——DAPG 的生存优势主要来自 seed 23，而 BC v2 的技能明显更完整。
 
+### 2.14 最终 BC v2 官方评测（2026-12-05）
+
+- `submission.py` 已切到 BC v2 权重（`weights/best.pt`，SHA 与 A 的 `bc.pt` 一致），`deterministic=False`。
+- 原样执行官方 `evaluate(agent)`：10 个官方种子、`action_repeat=1`、串行；结果写入 `results/policy.json`。
+- **中位存活 23,982，9/10 活过一天**；唯一失败是 seed 47（6,289 刻，生命 0）；其余 9 个种子 23,951–23,999，全部 life/food 20。
+- 之前临时脚本的 BC v2 官方结果是 8/10（seed 23、503 失败）；这次最终入口是 9/10（seed 23 以 23,999 过关）；随机采样下存在一局左右的波动，但最终提交入口本身已核验。
+- 结论：BC v2 作为最终提交，官方 10 种子 9/10；接下来只做打包和报告，不再改策略。
+
 ## 3. 训练时间估算
 
 ### 3.1 机器约束
@@ -468,7 +476,8 @@ DRY_RUN=1 bash scripts/run_skill_only_overnight.sh
 - [x] 2026-12-05：纯 PPO 聚焦对照完成（`runs/ppo_target`）：训练 survive_day 55.7%，2M ticks/4.5 h；best/last 已保存。见 2.13。
 - [x] 纯 PPO 4 种子评测：中位 23,922.5，3/4（seed 23 溺水）；和 BC v2 持平，DAPG 4/4 的优势主要在 seed 23。见 2.13。
 - [x] 最终提交已切到 BC v2：`weights/best.pt` 复制自 `runs/bc_v2/bc.pt`，`submission.py` 使用 `deterministic=False`；接口自检通过。
-- [ ] 2026-12-05：精确官方 `evaluate(agent)` 正在跑（10 种子、`action_repeat=1`、串行），输出 `results/policy.json`；完成后打包 results/replay/report。
+- [x] 2026-12-05：精确官方 `evaluate(agent)` 完成：**9/10，中位 23,982**，仅 seed 47 失败；`results/policy.json` 已生成。见 2.14。
+- [ ] 打包：`submission.py` + `weights/best.pt` + `code/` + `results/policy.json` + 三基线 + BC v2 回放 + report/PPT。
 - [ ] 当前决策：**BC v2 是技能+生存最稳的候选**（官方 8/10，中位 23,958）；纯 PPO 作为报告消融，不影响最终提交。
 - [ ] 最终：确定提交权重 → 官方 `evaluate(agent)` → 打包 results/replay/report。
 - [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。
