@@ -213,6 +213,7 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 - 结论：去掉生存/庇护竞争后，explore/craft 这类简单技能明显变好（全课程时只有 0.18/0.07），但 `wood/tools/hunt/eat/torch` 仍然学不会；问题不只在 shelter/survival，**成功驱动的自适应采样 + 难技能的稀疏奖励**也是瓶颈。
 - **不建议为 E1 跑完整官方评测**：它没有训练过生存，且硬技能仍为 0；最多做一次 4 种子 `survive_day` 快速诊断（验证第一天保护/死因），不值得花 1.5–2 小时跑官方 10 种子。
 - 如果继续做技能向实验：把任务采样改成**固定等权**（例如 `--task-weights` 每个技能任务相同），或按任务单独训练，而不是继续用成功率自适应。
+- **4 种子快速诊断（2026-12-05）**：中位存活 9,711.5，**1/4** 过一天；seed 47 以 23,893 过关，seed 11 `night_monster` 14,912、seed 23 `drown` 4,511、seed 83 `other` 987。证明“第一天保护期”不能依赖，E1 不作候选，也不值得跑完整官方 10 种子。
 
 ## 3. 训练时间估算
 
@@ -454,6 +455,8 @@ DRY_RUN=1 bash scripts/run_skill_only_overnight.sh
 - [x] 2026-12-04：准备 E1 技能-only DAPG 脚本 `scripts/run_skill_only_overnight.sh`，DRY_RUN 验证通过；今晚运行。见 4.6。
 - [x] 2026-12-04 上午：BC v2 官方 10 种子（随机采样、action_repeat=1、串行）完成：**8/10，中位 23,958**；失败 seed 23、503。见 2.11。
 - [x] 2026-12-04 晚：E1 技能-only 完成（100k 步、3.5 h）；explore 0.50、craft 0.406，但 wood/tools/hunt/eat/torch 仍为 0，不值得跑完整官方评测。见 2.12。
-- [ ] 当前决策：**BC v2 是技能+生存最稳的候选**（官方 8/10，中位 23,958）；最终提交优先 BC v2。若还想做技能向实验，下一轮改用固定等权任务采样/按任务训练，而不是自适应采样。
+- [x] 2026-12-05：E1 4 种子快速诊断完成：1/4 过一天，中位 9,711.5；seed 11 night_monster、23 drown、83 other，证明没有第一天保护。
+- [ ] 2026-12-05：纯 PPO 聚焦对照已启动（`runs/ppo_target`，4 env、100k 步、cnn、无初始化、lr 3e-4）；用 `bash scripts/run_ppo_overnight.sh status` 查看。
+- [ ] 当前决策：**BC v2 是技能+生存最稳的候选**（官方 8/10，中位 23,958）；纯 PPO 作为报告消融，不影响最终提交。
 - [ ] 最终：确定提交权重 → 官方 `evaluate(agent)` → 打包 results/replay/report。
 - [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。
