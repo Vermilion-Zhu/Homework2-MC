@@ -215,6 +215,14 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 - 如果继续做技能向实验：把任务采样改成**固定等权**（例如 `--task-weights` 每个技能任务相同），或按任务单独训练，而不是继续用成功率自适应。
 - **4 种子快速诊断（2026-12-05）**：中位存活 9,711.5，**1/4** 过一天；seed 47 以 23,893 过关，seed 11 `night_monster` 14,912、seed 23 `drown` 4,511、seed 83 `other` 987。证明“第一天保护期”不能依赖，E1 不作候选，也不值得跑完整官方 10 种子。
 
+### 2.13 纯 PPO 聚焦对照（2026-12-05）
+
+- 配置：`runs/ppo_target`，4 环境、`nightfall,survive_day`、`--staged 0`、cnn、无初始化、`bc_coef=0`、lr 3e-4。
+- 实际：85 次更新、130 局、2,000,552 ticks、87,040 决策步、4.5 h、fps 127；因为 `total_ticks=2,000,000` 先到而停止（不是 100k 步）。
+- 训练成功率：nightfall 0.667、survive_day **0.557**；survive_day 中位存活 23,975，`t24000` 39/70、`shelter` 43/70，`log1` 只有 4/70（只训练了生存任务，没有工具/打猎/进食任务）。
+- checkpoint：best.pt 在 update 9（9,216 步，select 78.33），last.pt 在 update 85（87k 步）。best 很早，必须 best/last 都实测。
+- 定位：纯 PPO 是报告消融，不是最终候选；它从零也能学到一定生存（训练 55.7%），说明对照不算弱，正好用来比较 BC/DAPG 初始化带来的提升。
+
 ## 3. 训练时间估算
 
 ### 3.1 机器约束
@@ -456,7 +464,9 @@ DRY_RUN=1 bash scripts/run_skill_only_overnight.sh
 - [x] 2026-12-04 上午：BC v2 官方 10 种子（随机采样、action_repeat=1、串行）完成：**8/10，中位 23,958**；失败 seed 23、503。见 2.11。
 - [x] 2026-12-04 晚：E1 技能-only 完成（100k 步、3.5 h）；explore 0.50、craft 0.406，但 wood/tools/hunt/eat/torch 仍为 0，不值得跑完整官方评测。见 2.12。
 - [x] 2026-12-05：E1 4 种子快速诊断完成：1/4 过一天，中位 9,711.5；seed 11 night_monster、23 drown、83 other，证明没有第一天保护。
-- [ ] 2026-12-05：纯 PPO 聚焦对照已启动（`runs/ppo_target`，4 env、100k 步、cnn、无初始化、lr 3e-4）；用 `bash scripts/run_ppo_overnight.sh status` 查看。
+- [x] 2026-12-05：纯 PPO 聚焦对照完成（`runs/ppo_target`）：训练 survive_day 55.7%，2M ticks/4.5 h；best/last 已保存。见 2.13。
+- [ ] 纯 PPO 4 种子评测（last 优先，必要时 best）；用于报告消融，不需要跑完整 10 种子。
+- [ ] 最终提交：把 `submission.py` 切到 BC v2 + `weights/best.pt`，跑一次官方 `evaluate(agent)` 生成 `results/policy.json`；打包 results/replay/report。
 - [ ] 当前决策：**BC v2 是技能+生存最稳的候选**（官方 8/10，中位 23,958）；纯 PPO 作为报告消融，不影响最终提交。
 - [ ] 最终：确定提交权重 → 官方 `evaluate(agent)` → 打包 results/replay/report。
 - [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。
