@@ -222,6 +222,7 @@ xvfb-run -a python scripts/mcrl.py ppo --run runs/calib_real --arch cnn \
 - 训练成功率：nightfall 0.667、survive_day **0.557**；survive_day 中位存活 23,975，`t24000` 39/70、`shelter` 43/70，`log1` 只有 4/70（只训练了生存任务，没有工具/打猎/进食任务）。
 - checkpoint：best.pt 在 update 9（9,216 步，select 78.33），last.pt 在 update 85（87k 步）。best 很早，必须 best/last 都实测。
 - 定位：纯 PPO 是报告消融，不是最终候选；它从零也能学到一定生存（训练 55.7%），说明对照不算弱，正好用来比较 BC/DAPG 初始化带来的提升。
+- **4 种子评测（`last.pt`，CLI 随机、action_repeat=8）**：中位 **23,922.5**，**3/4**；seed 23 溺水 6,109，seed 11/47/83 全部过关。与 BC v2 的 3/4（23,907）几乎持平，DAPG 聚焦版是 4/4（23,947.5）——DAPG 的生存优势主要来自 seed 23，而 BC v2 的技能明显更完整。
 
 ## 3. 训练时间估算
 
@@ -465,7 +466,7 @@ DRY_RUN=1 bash scripts/run_skill_only_overnight.sh
 - [x] 2026-12-04 晚：E1 技能-only 完成（100k 步、3.5 h）；explore 0.50、craft 0.406，但 wood/tools/hunt/eat/torch 仍为 0，不值得跑完整官方评测。见 2.12。
 - [x] 2026-12-05：E1 4 种子快速诊断完成：1/4 过一天，中位 9,711.5；seed 11 night_monster、23 drown、83 other，证明没有第一天保护。
 - [x] 2026-12-05：纯 PPO 聚焦对照完成（`runs/ppo_target`）：训练 survive_day 55.7%，2M ticks/4.5 h；best/last 已保存。见 2.13。
-- [ ] 纯 PPO 4 种子评测（last 优先，必要时 best）；用于报告消融，不需要跑完整 10 种子。
+- [x] 纯 PPO 4 种子评测：中位 23,922.5，3/4（seed 23 溺水）；和 BC v2 持平，DAPG 4/4 的优势主要在 seed 23。见 2.13。
 - [ ] 最终提交：把 `submission.py` 切到 BC v2 + `weights/best.pt`，跑一次官方 `evaluate(agent)` 生成 `results/policy.json`；打包 results/replay/report。
 - [ ] 当前决策：**BC v2 是技能+生存最稳的候选**（官方 8/10，中位 23,958）；纯 PPO 作为报告消融，不影响最终提交。
 - [ ] 最终：确定提交权重 → 官方 `evaluate(agent)` → 打包 results/replay/report。
