@@ -467,7 +467,8 @@ DRY_RUN=1 bash scripts/run_skill_only_overnight.sh
 - [x] 2026-12-05：E1 4 种子快速诊断完成：1/4 过一天，中位 9,711.5；seed 11 night_monster、23 drown、83 other，证明没有第一天保护。
 - [x] 2026-12-05：纯 PPO 聚焦对照完成（`runs/ppo_target`）：训练 survive_day 55.7%，2M ticks/4.5 h；best/last 已保存。见 2.13。
 - [x] 纯 PPO 4 种子评测：中位 23,922.5，3/4（seed 23 溺水）；和 BC v2 持平，DAPG 4/4 的优势主要在 seed 23。见 2.13。
-- [ ] 最终提交：把 `submission.py` 切到 BC v2 + `weights/best.pt`，跑一次官方 `evaluate(agent)` 生成 `results/policy.json`；打包 results/replay/report。
+- [x] 最终提交已切到 BC v2：`weights/best.pt` 复制自 `runs/bc_v2/bc.pt`，`submission.py` 使用 `deterministic=False`；接口自检通过。
+- [ ] 2026-12-05：精确官方 `evaluate(agent)` 正在跑（10 种子、`action_repeat=1`、串行），输出 `results/policy.json`；完成后打包 results/replay/report。
 - [ ] 当前决策：**BC v2 是技能+生存最稳的候选**（官方 8/10，中位 23,958）；纯 PPO 作为报告消融，不影响最终提交。
 - [ ] 最终：确定提交权重 → 官方 `evaluate(agent)` → 打包 results/replay/report。
 - [ ] 目标：2027-01-10 截止前完成，尽量一个月内收尾。
